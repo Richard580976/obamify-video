@@ -13,6 +13,21 @@ revolutionary new technology that turns any image into obama
 | proximity importance  | How much the algorithm changes the original image to make it look like the target image. Increase this if you want a more subtle transformation. |
 | algorithm             | The algorithm used to calculate the assignment of each pixel. Optimal will find the mathematically optimal solution, but is extremely slow for high resolutions. |
 
+### Video processing (desktop app)
+
+Choose **obamify video**, select an MP4, MOV, MKV, WebM, or AVI, then choose an output file. The video settings let you configure:
+
+| Setting | Description |
+|---------|-------------|
+| Output resolution | Square output at 128×128, 256×256, 384×384, or 512×512. The default is 256×256. |
+| Swaps per pixel per generation | Candidate swaps attempted for each pixel in every search generation, from 1 to 128. The default is 16. More swaps give the fast search more chances to improve the match, but increase processing time roughly in proportion to this value. |
+| Proximity importance | Controls how strongly the transformation favors the original image, as described above. |
+| Target video | Optional. Choose another MP4, MOV, MKV, WebM, or AVI to use one target frame per source frame. Frames are matched by frame index; if the target ends first, its last frame remains the target. |
+
+Video uses the fast algorithm with a limit of 160 generations. The swaps setting is an attempt budget, not a count of successful swaps; at most `swaps × 160` attempts are made per pixel per frame. At the defaults (16 swaps and 256×256), that is up to about 168 million attempts per frame. Increasing resolution also increases work with the number of pixels, so 512×512 requires four times the frame work of 256×256 at the same swap setting. This bounded search may not converge as fully as the still-image search; increase swaps for a closer match, or lower swaps/resolution for faster processing. Actual time varies by computer and video length.
+
+The processing window shows the number of frames completed and an estimated time remaining when the video reports a usable frame count. The estimate is approximate and can change as processing speed varies. The output is an MP4. Source audio is preserved when present. Processing video requires the `ffmpeg` and `ffprobe` executables to be available on your `PATH`.
+
 # Installations
 
 Install the latest version in [releases](https://github.com/Spu7Nix/obamify/releases). Unzip and run the .exe file inside!

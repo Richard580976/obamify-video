@@ -22,9 +22,15 @@ use egui::TextureHandle;
 use egui::Window;
 use image::buffer::ConvertBuffer;
 use image::imageops;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::Receiver;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 // #[cfg(not(target_arch = "wasm32"))]
@@ -57,6 +63,16 @@ pub(crate) struct GuiState {
     error_message: Option<String>,
 
     has_obamified_once: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    video_config: Option<(PathBuf, Option<PathBuf>, i64, u32, usize)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    video_job: Option<(
+        Arc<super::video_process::VideoProgress>,
+        Instant,
+        Receiver<Result<PathBuf, String>>,
+    )>,
+    #[cfg(not(target_arch = "wasm32"))]
+    video_result: Option<Result<PathBuf, String>>,
 }
 
 impl GuiState {
@@ -84,6 +100,12 @@ impl GuiState {
             current_preset,
             error_message: None,
             has_obamified_once,
+            #[cfg(not(target_arch = "wasm32"))]
+            video_config: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            video_job: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            video_result: None,
         }
     }
 
@@ -522,6 +544,23 @@ impl App for ObamifyApp {
                                         );
                                     }
                                 }
+                                #[cfg(not(target_arch = "wasm32"))]
+                                if ui
+                                    .add_enabled(
+                                        self.gui.video_job.is_none(),
+                                        egui::Button::new("obamify video"),
+                                    )
+                                    .clicked()
+                                {
+                                    if let Some(path) = rfd::FileDialog::new()
+                                        .set_title("choose video to obamify")
+                                        .add_filter("video files", &["mp4", "mov", "mkv", "webm", "avi"])
+                                        .pick_file()
+                                    {
+                                        self.gui.video_result = None;
+                                        self.gui.video_config = Some((path, None, 13, 256, 16));
+                                    }
+                                }
                             });
                             ui.separator();
 
@@ -810,7 +849,225 @@ impl App for ObamifyApp {
                     );
                 });
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.gui.video_config.is_some() {
+            let mut start_video = false;
+            let mut cancel_video = false;
+            Window::new("video settings")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    if let Some((path, target_path, proximity_importance, resolution, swaps_per_pixel)) =
+                        &mut self.gui.video_config
+                    {
+                        ui.label(format!(
+                            "Video: {}",
+                            path.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                        ui.horizontal(|ui| {
+                            if ui.button("choose target video").clicked() {
+                                if let Some(selected) = rfd::FileDialog::new()
+                                    .set_title("choose video target")
+                                    .add_filter(
+                                        "video files",
+                                        &["mp4", "mov", "mkv", "webm", "avi"],
+                                    )
+                                    .pick_file()
+                                {
+                                    *target_path = Some(selected);
+                                }
+                            }
+                            if let Some(target) = target_path {
+                                ui.label(format!(
+                                    "Target: {}",
+                                    target.file_name().unwrap_or_default().to_string_lossy()
+                                ));
+                                if ui.button("remove").clicked() {
+                                    *target_path = None;
+                                }
+                            } else {
+                                ui.label("Target: none (use Obama image)");
+                            }
+                        });
+                        egui::ComboBox::from_label("output resolution")
+                            .selected_text(format!("{resolution} x {resolution}"))
+                            .show_ui(ui, |ui| {
+                                for option in [128, 256, 384, 512] {
+                                    ui.selectable_value(
+                                        resolution,
+                                        option,
+                                        format!("{option} x {option}"),
+                                    );
+                                }
+                            });
+                        ui.add(
+                            egui::Slider::new(swaps_per_pixel, 1..=128)
+                                .text("swaps per pixel per generation"),
+                        )
+                        .on_hover_text(
+                            "Higher values try more pixel swaps in each search generation. \
+                             This can improve the match but takes longer.",
+                        );
+                        ui.add(
+                            egui::Slider::new(proximity_importance, 0..=50)
+                                .text("proximity importance"),
+                        );
+                        ui.label("Fast processing is applied to every frame.");
+                        ui.label(
+                            "When a target video is selected, source and target frames are matched by frame index.",
+                        );
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("process video").clicked() {
+                            start_video = true;
+                        }
+                        if ui.button("cancel").clicked() {
+                            cancel_video = true;
+                        }
+                    });
+                });
+            if cancel_video {
+                self.gui.video_config = None;
+            } else if start_video {
+                if let Some((
+                    input,
+                    target_video,
+                    proximity_importance,
+                    resolution,
+                    swaps_per_pixel,
+                )) =
+                    self.gui.video_config.take()
+                {
+                    if let Some(output) = rfd::FileDialog::new()
+                        .set_title("save processed video")
+                        .add_filter("MP4 video", &["mp4"])
+                        .set_file_name("obamified_video.mp4")
+                        .save_file()
+                    {
+                        if input == output
+                            || target_video
+                                .as_deref()
+                                .is_some_and(|target| target == output.as_path())
+                        {
+                            self.gui.show_error(
+                                "The output video must be different from the source and target videos."
+                                    .to_owned(),
+                            );
+                        } else {
+                            let progress =
+                                Arc::new(super::video_process::VideoProgress::default());
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            let repaint = ctx.clone();
+                            let worker_progress = progress.clone();
+                            std::thread::spawn(move || {
+                                let result = crate::app::video_process::process_video(
+                                    &input,
+                                    &output,
+                                    target_video.as_deref(),
+                                    proximity_importance,
+                                    resolution,
+                                    swaps_per_pixel,
+                                    worker_progress,
+                                )
+                                .map(|()| output)
+                                .map_err(|error| error.to_string());
+                                let _ = tx.send(result);
+                                repaint.request_repaint();
+                            });
+                            self.gui.video_job = Some((progress, Instant::now(), rx));
+                            self.gui.video_result = None;
+                        }
+                    } else {
+                        self.gui.video_config = Some((
+                            input,
+                            target_video,
+                            proximity_importance,
+                            resolution,
+                            swaps_per_pixel,
+                        ));
+                    }
+                }
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut completed = None;
+            if let Some((_, _, receiver)) = &self.gui.video_job {
+                match receiver.try_recv() {
+                    Ok(result) => completed = Some(result),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        completed = Some(Err("video processing stopped unexpectedly".to_owned()));
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                }
+            }
+            if let Some(result) = completed {
+                self.gui.video_job = None;
+                self.gui.video_result = Some(result);
+            }
 
+            if let Some((progress, started_at, _)) = &self.gui.video_job {
+                Window::new("processing video")
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        ui.spinner();
+                        let processed = progress.frames_processed.load(Ordering::Relaxed);
+                        let total = progress.total_frames.load(Ordering::Relaxed);
+                        if total > processed && processed > 0 {
+                            let elapsed = started_at.elapsed().as_secs_f64();
+                            let remaining = (elapsed * (total - processed) as f64
+                                / processed as f64) as u64;
+                            ui.label(format!(
+                                "Processed {processed} of {total} frames. About {} remaining.",
+                                format_duration(Duration::from_secs(remaining))
+                            ));
+                        } else if total > 0 {
+                            ui.label(format!(
+                                "Processed {processed} of {total} frames; finishing output..."
+                            ));
+                        } else {
+                            ui.label(format!(
+                                "Processed {processed} frames; estimating time remaining..."
+                            ));
+                        }
+                    });
+            }
+
+            if let Some(result) = &self.gui.video_result {
+                let mut close_result = false;
+                Window::new("video processing result")
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        match result {
+                            Ok(path) => {
+                                ui.label("Processed video saved.");
+                                ui.horizontal(|ui| {
+                                    if ui.button("open file").clicked() {
+                                        opener::reveal(path.clone()).ok();
+                                    }
+                                    if ui.button("close").clicked() {
+                                        close_result = true;
+                                    }
+                                });
+                            }
+                            Err(error) => {
+                                ui.label(format!("Video processing failed: {error}"));
+                                if ui.button("close").clicked() {
+                                    close_result = true;
+                                }
+                            }
+                        }
+                    });
+                if close_result {
+                    self.gui.video_result = None;
+                }
+            }
+        }
         if let Some(progress_id) = self.gui.show_progress_modal {
             Window::new(progress_id.to_string())
                 .title_bar(false)
@@ -1214,6 +1471,21 @@ fn prompt_image(
                 Err(e) => app.gui.show_error(format!("failed to load image: {}", e)),
             }
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn format_duration(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let seconds = seconds % 60;
+    if hours > 0 {
+        format!("{hours}h {minutes:02}m")
+    } else if minutes > 0 {
+        format!("{minutes}m {seconds:02}s")
+    } else {
+        format!("{seconds}s")
     }
 }
 

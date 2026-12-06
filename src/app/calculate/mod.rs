@@ -348,12 +348,36 @@ impl Pixel {
 }
 
 const SWAPS_PER_GENERATION_PER_PIXEL: usize = 128;
+#[derive(Clone, Copy)]
+pub(crate) struct GeneticSearchSettings {
+    swaps_per_pixel: usize,
+    distance_decay: f32,
+    max_generations: Option<usize>,
+}
 
-pub fn process_genetic<S: ProgressSink>(
+impl GeneticSearchSettings {
+    pub(crate) fn for_video(swaps_per_pixel: usize) -> Self {
+        Self {
+            swaps_per_pixel,
+            distance_decay: 0.97,
+            max_generations: Some(160),
+        }
+    }
+}
+
+const DEFAULT_GENETIC_SEARCH: GeneticSearchSettings = GeneticSearchSettings {
+    swaps_per_pixel: SWAPS_PER_GENERATION_PER_PIXEL,
+    distance_decay: 0.99,
+    max_generations: None,
+};
+
+pub(crate) fn process_genetic<S: ProgressSink>(
     unprocessed: UnprocessedPreset,
     settings: GenerationSettings,
     tx: &mut S,
     #[cfg(not(target_arch = "wasm32"))] cancel: Arc<AtomicBool>,
+    report_progress: bool,
+    search: GeneticSearchSettings,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let source_img = image::ImageBuffer::from_vec(
         unprocessed.width,
@@ -383,10 +407,12 @@ pub fn process_genetic<S: ProgressSink>(
         .collect::<Vec<_>>();
 
     let mut rng = frand::Rand::with_seed(12345);
-    let swaps_per_generation = SWAPS_PER_GENERATION_PER_PIXEL * pixels.len();
+    let swaps_per_generation = search.swaps_per_pixel * pixels.len();
 
     let mut max_dist = settings.sidelen;
+    let mut generations = 0;
     loop {
+        generations += 1;
         let mut swaps_made = 0;
         for _ in 0..swaps_per_generation {
             let apos = rng.gen_range(0..pixels.len() as u32) as usize;
@@ -440,7 +466,11 @@ pub fn process_genetic<S: ProgressSink>(
             .map(|p| p.src_y as usize * settings.sidelen as usize + p.src_x as usize)
             .collect::<Vec<_>>();
         //debug_print(format!("max_dist = {max_dist}, swaps made = {swaps_made}"));
-        if max_dist < 4 && swaps_made < 10 {
+        if (max_dist < 4 && swaps_made < 10)
+            || search
+                .max_generations
+                .is_some_and(|maximum| generations >= maximum)
+        {
             //let dir_name = util::save_result(target, base_name, source, assignments, img)?;
             tx.send(ProgressMsg::Done(Preset {
                 inner: UnprocessedPreset {
@@ -456,17 +486,19 @@ pub fn process_genetic<S: ProgressSink>(
             }));
             return Ok(());
         }
-        let data = make_new_img(&source_pixels, &assignments, settings.sidelen);
-        tx.send(ProgressMsg::UpdatePreview {
-            width: settings.sidelen,
-            height: settings.sidelen,
-            data,
-        });
-        tx.send(ProgressMsg::Progress(
-            1.0 - max_dist as f32 / settings.sidelen as f32,
-        ));
+        if report_progress {
+            let data = make_new_img(&source_pixels, &assignments, settings.sidelen);
+            tx.send(ProgressMsg::UpdatePreview {
+                width: settings.sidelen,
+                height: settings.sidelen,
+                data,
+            });
+            tx.send(ProgressMsg::Progress(
+                1.0 - max_dist as f32 / settings.sidelen as f32,
+            ));
+        }
 
-        max_dist = (max_dist as f32 * 0.99).max(2.0) as u32;
+        max_dist = (max_dist as f32 * search.distance_decay).max(2.0) as u32;
     }
 }
 
@@ -489,7 +521,9 @@ pub fn process<S: ProgressSink>(
 ) -> Result<(), Box<dyn std::error::Error>> {
     match settings.algorithm {
         Algorithm::Optimal => process_optimal(unprocessed, settings, tx, cancel),
-        Algorithm::Genetic => process_genetic(unprocessed, settings, tx, cancel),
+        Algorithm::Genetic => {
+            process_genetic(unprocessed, settings, tx, cancel, true, DEFAULT_GENETIC_SEARCH)
+        }
     }
 }
 
@@ -501,6 +535,6 @@ pub fn process<S: ProgressSink>(
 ) -> Result<(), Box<dyn std::error::Error>> {
     match settings.algorithm {
         Algorithm::Optimal => process_optimal(unprocessed, settings, tx),
-        Algorithm::Genetic => process_genetic(unprocessed, settings, tx),
+        Algorithm::Genetic => process_genetic(unprocessed, settings, tx, true, DEFAULT_GENETIC_SEARCH),
     }
 }
