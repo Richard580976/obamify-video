@@ -14,6 +14,7 @@ revolutionary new technology that turns any image into obama
 | algorithm             | The algorithm used to calculate the assignment of each pixel. Optimal will find the mathematically optimal solution, but is extremely slow for high resolutions. |
 
 ### Video processing (desktop app)
+This section of the readme was **AI GENERATED.** The AI can probably explain how to use it way easier than me lol 
 
 Choose **obamify video**, select an MP4, MOV, MKV, WebM, or AVI, then choose an output file. The video settings let you configure:
 
