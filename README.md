@@ -26,7 +26,7 @@ Choose **obamify video**, select an MP4, MOV, MKV, WebM, or AVI, then choose an 
 
 Video uses the fast algorithm with a limit of 160 generations. The swaps setting is an attempt budget, not a count of successful swaps; at most `swaps × 160` attempts are made per pixel per frame. At the defaults (16 swaps and 256×256), that is up to about 168 million attempts per frame. Increasing resolution also increases work with the number of pixels, so 512×512 requires four times the frame work of 256×256 at the same swap setting. This bounded search may not converge as fully as the still-image search; increase swaps for a closer match, or lower swaps/resolution for faster processing. Actual time varies by computer and video length.
 
-The processing window shows the number of frames completed and an estimated time remaining when the video reports a usable frame count. The estimate is approximate and can change as processing speed varies. The output is an MP4. Source audio is preserved when present. Processing video requires the `ffmpeg` and `ffprobe` executables to be available on your `PATH`.
+The processing window shows the number of frames completed and an estimated time remaining when the video reports a usable frame count. The estimate is approximate and can change as processing speed varies. The output is an MP4. Source audio is preserved when present. Processing video requires the `ffmpreg` and `ffprobe` executables to be available on your `PATH`. 
 
 # Installations
 
